@@ -147,6 +147,10 @@ public class MainActivity extends AppCompatActivity {
     private boolean extBroken = false;
     private TextView extBtn;
     private TextView pdfBtn;
+    // 음성 셔터
+    private VoiceShutter voice;
+    private TextView voiceBtn, voiceBadge;
+    private boolean resumed = false;
     private Camera camera;
     private Preview preview;
     private ImageCapture imageCapture;
@@ -220,6 +224,15 @@ public class MainActivity extends AppCompatActivity {
     @Override
     public void onRequestPermissionsResult(int code, @NonNull String[] p, @NonNull int[] r) {
         super.onRequestPermissionsResult(code, p, r);
+        if (code == 2) {
+            if (!hasMic()) {
+                prefs.edit().putBoolean("voice", false).apply();
+                showToast("마이크 권한이 있어야 음성 촬영을 쓸 수 있습니다");
+            }
+            refreshTop();
+            updateVoice();
+            return;
+        }
         if (hasCam()) startCamera();
         else Toast.makeText(this, "카메라 권한이 있어야 촬영할 수 있습니다", Toast.LENGTH_LONG).show();
     }
@@ -229,6 +242,8 @@ public class MainActivity extends AppCompatActivity {
         super.onResume();
         if (orientation.canDetectOrientation()) orientation.enable();
         loadThumb();
+        resumed = true;
+        updateVoice();
     }
 
     @Override
@@ -236,6 +251,8 @@ public class MainActivity extends AppCompatActivity {
         super.onPause();
         orientation.disable();
         if (recording != null) stopRecording();
+        resumed = false;
+        if (voice != null) voice.stop();
     }
 
     @Override
@@ -296,6 +313,21 @@ public class MainActivity extends AppCompatActivity {
         zl.topMargin = px(40);
         frame.addView(zoomText, zl);
 
+        voiceBadge = new TextView(this);
+        voiceBadge.setText("🎤 듣는 중");
+        voiceBadge.setTextColor(Color.WHITE);
+        voiceBadge.setTextSize(12);
+        voiceBadge.setPadding(px(10), px(4), px(10), px(4));
+        GradientDrawable vb = new GradientDrawable();
+        vb.setColor(0x992F6BFF);
+        vb.setCornerRadius(px(14));
+        voiceBadge.setBackground(vb);
+        voiceBadge.setVisibility(View.GONE);
+        FrameLayout.LayoutParams vl = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.RIGHT);
+        vl.topMargin = px(10);
+        vl.rightMargin = px(10);
+        frame.addView(voiceBadge, vl);
+
         autoBtn = chip("⌖ 자동맞춤");
         autoBtn.setTextSize(13);
         GradientDrawable ab = new GradientDrawable();
@@ -337,8 +369,9 @@ public class MainActivity extends AppCompatActivity {
         extBtn = chip("");
         lockBtn = chip("🔓 범위");
         pdfBtn = chip("PDF");
+        voiceBtn = chip("음성 끔");
         resetBtn = chip("↺ 범위");
-        for (TextView t : new TextView[]{extBtn, flashBtn, timerBtn, ratioBtn, gridBtn, lockBtn, resetBtn, pdfBtn}) {
+        for (TextView t : new TextView[]{extBtn, voiceBtn, flashBtn, timerBtn, ratioBtn, gridBtn, lockBtn, resetBtn, pdfBtn}) {
             top.addView(t, new LinearLayout.LayoutParams(0, -1, 1));
             rotatables.add(t);
         }
@@ -370,6 +403,18 @@ public class MainActivity extends AppCompatActivity {
             bindCamera();
         });
         pdfBtn.setOnClickListener(v -> openPdf());
+        voiceBtn.setOnClickListener(v -> {
+            boolean on = !prefs.getBoolean("voice", false);
+            prefs.edit().putBoolean("voice", on).apply();
+            if (on && !hasMic()) {
+                ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.RECORD_AUDIO}, 2);
+            } else if (on) {
+                showToast(mode == MODE_VIDEO ? "사진·범위촬영 모드에서 '찍어'·'찰칵'으로 촬영됩니다"
+                        : "'찍어' 또는 '찰칵'이라고 말하면 찍힙니다");
+            }
+            refreshTop();
+            updateVoice();
+        });
         timerBtn.setOnClickListener(v -> {
             timerIdx = (timerIdx + 1) % TIMERS.length;
             prefs.edit().putInt("timer", timerIdx).apply();
@@ -571,6 +616,9 @@ public class MainActivity extends AppCompatActivity {
         resetBtn.setVisibility(range ? View.VISIBLE : View.GONE);
         lockBtn.setText(touch.isLocked() ? "🔒 고정" : "🔓 범위");
         lockBtn.setTextColor(touch.isLocked() ? 0xFFFFD54F : Color.WHITE);
+        boolean von = prefs.getBoolean("voice", false);
+        voiceBtn.setText(von ? "음성 켬" : "음성 끔");
+        voiceBtn.setTextColor(von ? 0xFFFFD54F : Color.WHITE);
     }
 
     private void refreshMode() {
@@ -587,6 +635,36 @@ public class MainActivity extends AppCompatActivity {
                 : mode == MODE_RANGE ? ShutterButton.RANGE : ShutterButton.PHOTO);
     }
 
+    /** 음성 촬영: 켜져 있고, 사진·범위촬영 모드이고, 화면을 보고 있을 때만 듣기 */
+    private void updateVoice() {
+        boolean want = prefs.getBoolean("voice", false) && mode != MODE_VIDEO && resumed && hasMic();
+        if (voice == null) {
+            if (!want) return;
+            voice = new VoiceShutter(this, new VoiceShutter.Callback() {
+                @Override
+                public void onWord(String w) {
+                    if (mode == MODE_VIDEO || counting || recording != null) return;
+                    showToast("「" + w + "」 찰칵");
+                    onShutter();
+                }
+
+                @Override
+                public void onState(boolean listening) {
+                    voiceBadge.setVisibility(listening && mode != MODE_VIDEO ? View.VISIBLE : View.GONE);
+                }
+
+                @Override
+                public void onFatal(String msg) {
+                    showToast(msg);
+                    prefs.edit().putBoolean("voice", false).apply();
+                    refreshTop();
+                }
+            });
+        }
+        if (want) voice.start();
+        else { voice.stop(); voiceBadge.setVisibility(View.GONE); }
+    }
+
     private void setMode(int m) {
         if (m == mode || recording != null || counting) return;
         boolean videoChange = (m == MODE_VIDEO) != (mode == MODE_VIDEO);
@@ -597,6 +675,7 @@ public class MainActivity extends AppCompatActivity {
         refreshTop();
         frame.setRatio(m == MODE_VIDEO ? RATIOS[1] : RATIOS[ratioIdx]);
         root.post(this::centerFrame);
+        updateVoice();
         if (videoChange || RATIOS[ratioIdx] != RATIOS[1]) lastW = 0;
         bindCamera();
     }
