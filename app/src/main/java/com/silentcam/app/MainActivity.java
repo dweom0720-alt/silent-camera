@@ -536,15 +536,17 @@ public class MainActivity extends AppCompatActivity {
         shutterSlot = new View(this);
         controls.addView(shutterSlot, new LinearLayout.LayoutParams(px(80), px(80)));
         controls.addView(spacers[2]);
-        controls.addView(flipBtn, new LinearLayout.LayoutParams(px(52), px(52)));
+        controls.addView(new View(this), new LinearLayout.LayoutParams(px(52), px(52))); // 빈자리(셔터를 가운데로 유지)
         controls.addView(spacers[3]);
         bottom.addView(controls);
 
         root.addView(bottom, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         // 셔터는 맨 위에 떠 있고, 길게 눌러 원하는 곳으로 옮길 수 있음
         root.addView(shutter, new FrameLayout.LayoutParams(px(80), px(80), Gravity.TOP | Gravity.LEFT));
+        // 전면·후면 전환 버튼은 '범위촬영' 글자 바로 아래에 떠 있음
+        root.addView(flipBtn, new FrameLayout.LayoutParams(px(52), px(52), Gravity.TOP | Gravity.LEFT));
         setupShutterDrag();
-        root.addOnLayoutChangeListener((v, l, t, r, bt, ol, ot, or, ob) -> root.post(this::placeShutter));
+        root.addOnLayoutChangeListener((v, l, t, r, bt, ol, ot, or, ob) -> root.post(() -> { placeShutter(); placeFlip(); }));
         buildZoomPanel();
         applyLayout();
 
@@ -952,6 +954,29 @@ public class MainActivity extends AppCompatActivity {
     private String shutterKey() { return wide ? "shW" : "shN"; }
 
     /** 셔터를 저장된 위치(없으면 원래 자리)에 놓기 */
+    /** 전환 버튼을 '범위촬영' 모드 글자 바로 아래에 놓기 */
+    private void placeFlip() {
+        if (root.getWidth() == 0 || modeRow.getChildCount() <= MODE_RANGE) return;
+        View label = modeRow.getChildAt(MODE_RANGE);
+        int[] a = new int[2], b = new int[2];
+        label.getLocationInWindow(a);
+        root.getLocationInWindow(b);
+        float lx = a[0] - b[0] + label.getWidth() / 2f;
+        float lyBottom = a[1] - b[1] + label.getHeight();
+        float half = px(26);
+        float cx, cy;
+        if (wide) {
+            cx = lx;
+            cy = lyBottom + px(6) + half;
+        } else {
+            float[] slot = slotCenter(); // 셔터 원래 자리와 같은 줄
+            cy = slot[1];
+            cx = Math.max(lx, slot[0] + px(40) + half + px(10)); // 셔터와 겹치지 않게
+        }
+        flipBtn.setTranslationX(clamp(cx, half, root.getWidth() - half) - half);
+        flipBtn.setTranslationY(clamp(cy, half, root.getHeight() - half) - half);
+    }
+
     private void placeShutter() {
         if (shutterDragging || root.getWidth() == 0) return;
         float cx, cy;
@@ -1113,8 +1138,10 @@ public class MainActivity extends AppCompatActivity {
             LinearLayout.LayoutParams ml = new LinearLayout.LayoutParams(-1, -2);
             ml.topMargin = ml.bottomMargin = px(8);
             bottom.updateViewLayout(modeRow, ml);
-            bottom.updateViewLayout(controls, new LinearLayout.LayoutParams(-1, px(300)));
-            float[] wgt = {1f, 1f, 0.35f, 1.65f}; // 전환 버튼을 셔터 쪽(가운데)으로
+            LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-1, px(300));
+            cl.topMargin = px(64); // '범위촬영' 아래 전환 버튼 자리
+            bottom.updateViewLayout(controls, cl);
+            float[] wgt = {1f, 1f, 1f, 1f};
             for (int k = 0; k < spacers.length; k++)
                 controls.updateViewLayout(spacers[k], new LinearLayout.LayoutParams(1, 0, wgt[k]));
         } else {
@@ -1132,7 +1159,7 @@ public class MainActivity extends AppCompatActivity {
             bottom.updateViewLayout(zoomRow, new LinearLayout.LayoutParams(-1, px(48)));
             bottom.updateViewLayout(modeRow, new LinearLayout.LayoutParams(-1, px(44)));
             bottom.updateViewLayout(controls, new LinearLayout.LayoutParams(-1, px(90)));
-            float[] wgt = {1f, 1f, 0.35f, 1.65f}; // 전환 버튼을 셔터 쪽(가운데)으로
+            float[] wgt = {1f, 1f, 1f, 1f};
             for (int k = 0; k < spacers.length; k++)
                 controls.updateViewLayout(spacers[k], new LinearLayout.LayoutParams(0, 1, wgt[k]));
         }
@@ -1152,7 +1179,7 @@ public class MainActivity extends AppCompatActivity {
         root.post(this::centerFrame);
         if (camera != null) buildZoomButtons();
         hideZoomPanel.run();
-        root.post(this::placeShutter);
+        root.post(() -> { placeShutter(); placeFlip(); });
     }
 
     // ───────────── 미세 줌 막대 ─────────────
