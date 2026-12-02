@@ -25,6 +25,8 @@ public class TouchLayer extends View {
         void onScale(float factor);
         void onSwipe(int dir); // -1 = 왼쪽으로 밀기, +1 = 오른쪽으로 밀기
         void onRectChanged(RectF normalized);
+        /** 위아래로 밀기: 전면·후면 카메라 바꾸기 */
+        default void onFlipSwipe() { }
     }
 
     private static final int NONE = 0, MOVE = 1,
@@ -199,6 +201,8 @@ public class TouchLayer extends View {
                         float dx = x - downX, dy = y - downY;
                         if (Math.abs(dx) > 80 * dp && Math.abs(dx) > Math.abs(dy) * 1.5f && listener != null) {
                             listener.onSwipe(dx < 0 ? -1 : 1);
+                        } else if (Math.abs(dy) > 80 * dp && Math.abs(dy) > Math.abs(dx) * 1.5f && listener != null) {
+                            listener.onFlipSwipe();
                         }
                     }
                 }

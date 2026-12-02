@@ -526,11 +526,7 @@ public class MainActivity extends AppCompatActivity {
         fbg.setShape(GradientDrawable.OVAL);
         fbg.setColor(0x44FFFFFF);
         flipBtn.setBackground(fbg);
-        flipBtn.setOnClickListener(v -> {
-            if (recording != null) return;
-            front = !front;
-            bindCamera();
-        });
+        flipBtn.setOnClickListener(v -> flipCamera());
         rotatables.add(flipBtn);
 
         spacers = new View[]{new View(this), new View(this), new View(this), new View(this)};
@@ -564,6 +560,9 @@ public class MainActivity extends AppCompatActivity {
                 setZoom(z.getZoomRatio() * f);
                 if (zoomPanel.getVisibility() == View.VISIBLE) keepZoomPanel();
             }
+
+            @Override
+            public void onFlipSwipe() { flipCamera(); }
 
             @Override
             public void onSwipe(int dir) {
@@ -788,7 +787,7 @@ public class MainActivity extends AppCompatActivity {
         refreshTop();
         camera.getCameraInfo().getZoomState().removeObservers(this);
         buildZoomButtons();
-        camera.getCameraInfo().getZoomState().observe(this, z -> highlightZoom(z.getZoomRatio()));
+        camera.getCameraInfo().getZoomState().observe(this, z -> onZoomState(z.getZoomRatio()));
     }
 
     private final List<Float> zoomSteps = new ArrayList<>();
@@ -850,7 +849,7 @@ public class MainActivity extends AppCompatActivity {
         if (camera == null) return;
         ZoomState z = camera.getCameraInfo().getZoomState().getValue();
         if (z != null) r = Math.max(z.getMinZoomRatio(), Math.min(z.getMaxZoomRatio(), r));
-        camera.getCameraControl().setZoomRatio(r);
+        r = applyZoom(r);
         zoomText.setText(String.format(Locale.US, "%.1fx", r));
         zoomText.setVisibility(View.VISIBLE);
         ui.removeCallbacks(hideZoom);
@@ -858,6 +857,47 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private final Runnable hideZoom = () -> zoomText.setVisibility(View.GONE);
+
+    /** 전면·후면 카메라 바꾸기 (버튼, 또는 화면을 위아래로 밀기) */
+    private void flipCamera() {
+        if (recording != null || counting) return;
+        front = !front;
+        wantZoom = 1f;
+        lastUserZoom = 0;
+        flipBtn.animate().rotationBy(180).setDuration(250).withEndAction(() -> flipBtn.setRotation(uiDegrees)).start();
+        blink.setAlpha(1f);
+        blink.animate().alpha(0f).setStartDelay(150).setDuration(300).start();
+        showToast(front ? "전면 카메라" : "후면 카메라");
+        bindCamera();
+    }
+
+    // ───────────── 줌 유지: 찍거나 화면이 다시 연결돼도 내가 맞춘 배율을 계속 유지 ─────────────
+    private float wantZoom = 1f;
+    private long lastUserZoom = 0;
+
+    /** 사용자가 정한 배율로 바꾸고 기억 */
+    private float applyZoom(float r) {
+        if (camera == null) return r;
+        ZoomState z = camera.getCameraInfo().getZoomState().getValue();
+        if (z != null) r = Math.max(z.getMinZoomRatio(), Math.min(z.getMaxZoomRatio(), r));
+        wantZoom = r;
+        lastUserZoom = android.os.SystemClock.uptimeMillis();
+        camera.getCameraControl().setZoomRatio(r);
+        return r;
+    }
+
+    /** 카메라가 스스로 배율을 1배 등으로 되돌리면 다시 맞춤 */
+    private void onZoomState(float cur) {
+        highlightZoom(cur);
+        if (camera == null) return;
+        if (android.os.SystemClock.uptimeMillis() - lastUserZoom < 800) return;
+        if (Math.abs(cur - wantZoom) > 0.03f) {
+            ZoomState z = camera.getCameraInfo().getZoomState().getValue();
+            float r = wantZoom;
+            if (z != null) r = Math.max(z.getMinZoomRatio(), Math.min(z.getMaxZoomRatio(), r));
+            if (Math.abs(cur - r) > 0.03f) camera.getCameraControl().setZoomRatio(r);
+        }
+    }
 
     // ───────────── 자동 범위 맞춤 ─────────────
 
@@ -1074,7 +1114,9 @@ public class MainActivity extends AppCompatActivity {
             ml.topMargin = ml.bottomMargin = px(8);
             bottom.updateViewLayout(modeRow, ml);
             bottom.updateViewLayout(controls, new LinearLayout.LayoutParams(-1, px(300)));
-            for (View sp : spacers) controls.updateViewLayout(sp, new LinearLayout.LayoutParams(1, 0, 1));
+            float[] wgt = {1f, 1f, 0.35f, 1.65f}; // 전환 버튼을 셔터 쪽(가운데)으로
+            for (int k = 0; k < spacers.length; k++)
+                controls.updateViewLayout(spacers[k], new LinearLayout.LayoutParams(1, 0, wgt[k]));
         } else {
             fl = centeredFrameParams();
             tl = new FrameLayout.LayoutParams(-1, px(52), Gravity.TOP);
@@ -1090,7 +1132,9 @@ public class MainActivity extends AppCompatActivity {
             bottom.updateViewLayout(zoomRow, new LinearLayout.LayoutParams(-1, px(48)));
             bottom.updateViewLayout(modeRow, new LinearLayout.LayoutParams(-1, px(44)));
             bottom.updateViewLayout(controls, new LinearLayout.LayoutParams(-1, px(90)));
-            for (View sp : spacers) controls.updateViewLayout(sp, new LinearLayout.LayoutParams(0, 1, 1));
+            float[] wgt = {1f, 1f, 0.35f, 1.65f}; // 전환 버튼을 셔터 쪽(가운데)으로
+            for (int k = 0; k < spacers.length; k++)
+                controls.updateViewLayout(spacers[k], new LinearLayout.LayoutParams(0, 1, wgt[k]));
         }
         FrameLayout.LayoutParams al = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.LEFT);
         al.leftMargin = px(10);
@@ -1144,7 +1188,7 @@ public class MainActivity extends AppCompatActivity {
             public void onProgressChanged(SeekBar b, int p, boolean user) {
                 if (!user) return;
                 float r = barToRatio(p);
-                if (camera != null) camera.getCameraControl().setZoomRatio(r);
+                if (camera != null) r = applyZoom(r);
                 zoomLabel.setText(String.format(Locale.US, "%.2fx", r));
                 keepZoomPanel();
             }
@@ -1187,7 +1231,7 @@ public class MainActivity extends AppCompatActivity {
         float next = Math.round((cur + dir * step) / step) * step;
         float[] r = zoomRange();
         next = Math.max(r[0], Math.min(r[1], next));
-        camera.getCameraControl().setZoomRatio(next);
+        next = applyZoom(next);
         zoomLabel.setText(String.format(Locale.US, "%.2fx", next));
         zoomBar.setProgress(ratioToBar(next));
         keepZoomPanel();
