@@ -58,5 +58,10 @@ dependencies {
     implementation "androidx.camera:camera-video:${camerax}"
     // 삼성 카메라의 자체 화질 처리(HDR·야간·자동 보정)를 빌려 쓰는 기능
     implementation "androidx.camera:camera-extensions:${camerax}"
+    // 동영상 용량 줄이기(폰 하드웨어 인코더로 다시 압축)
+    def media3 = '1.4.1'
+    implementation "androidx.media3:media3-transformer:${media3}"
+    implementation "androidx.media3:media3-effect:${media3}"
+    implementation "androidx.media3:media3-common:${media3}"
     implementation 'com.google.guava:listenablefuture:1.0'
 }

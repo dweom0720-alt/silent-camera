@@ -402,7 +402,7 @@ public class MainActivity extends AppCompatActivity {
             extBroken = false;
             bindCamera();
         });
-        pdfBtn.setOnClickListener(v -> openPdf());
+        pdfBtn.setOnClickListener(v -> { if (mode == MODE_VIDEO) openVideoShrink(); else openPdf(); });
         voiceBtn.setOnClickListener(v -> {
             boolean on = !prefs.getBoolean("voice", false);
             prefs.edit().putBoolean("voice", on).apply();
@@ -514,7 +514,11 @@ public class MainActivity extends AppCompatActivity {
         });
         thumb.setClipToOutline(true);
         thumb.setOnClickListener(v -> openLast());
-        thumb.setOnLongClickListener(v -> { openPdf(); return true; });
+        thumb.setOnLongClickListener(v -> {
+            if (lastUri != null && lastMime != null && lastMime.startsWith("video")) openVideoShrink();
+            else openPdf();
+            return true;
+        });
         rotatables.add(thumb);
 
         shutter = new ShutterButton(this);
@@ -617,6 +621,7 @@ public class MainActivity extends AppCompatActivity {
         resetBtn.setVisibility(range ? View.VISIBLE : View.GONE);
         lockBtn.setText(touch.isLocked() ? "🔒 고정" : "🔓 범위");
         lockBtn.setTextColor(touch.isLocked() ? 0xFFFFD54F : Color.WHITE);
+        pdfBtn.setText(mode == MODE_VIDEO ? "영상 줄이기" : "PDF");
         boolean von = prefs.getBoolean("voice", false);
         voiceBtn.setText(von ? "음성 켬" : "음성 끔");
         voiceBtn.setTextColor(von ? 0xFFFFD54F : Color.WHITE);
@@ -1561,6 +1566,14 @@ public class MainActivity extends AppCompatActivity {
                 ui.post(() -> thumb.setImageDrawable(null));
             }
         });
+    }
+
+    /** 동영상 용량 줄이기 화면 (방금 찍은 영상이 있으면 바로 넣어 둠) */
+    private void openVideoShrink() {
+        if (recording != null) return;
+        Intent i = new Intent(this, VideoShrinkActivity.class);
+        if (lastUri != null && lastMime != null && lastMime.startsWith("video")) i.putExtra(VideoShrinkActivity.EXTRA_URI, lastUri.toString());
+        startActivity(i);
     }
 
     private void openPdf() {
