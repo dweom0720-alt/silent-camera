@@ -151,12 +151,120 @@ public final class DocToText {
         }
     }
 
-    private static String recognize(Bitmap b) throws Exception {
-        Text t = Tasks.await(ocr().process(InputImage.fromBitmap(b, 0)));
+    /** 글자 인식 결과 한 줄 (페이지 전체 좌표) */
+    private static final class Ln {
+        String text; float l, t, r, b;
+        float h() { return b - t; }
+        float cy() { return (t + b) / 2f; }
+    }
+
+    private static final int TARGET_W = 1800;   // 글자가 충분히 크게 보이도록 맞추는 가로 폭
+    private static final int STRIP_H = 900;     // 한 번에 인식할 띠 높이
+    private static final int OVERLAP = 160;     // 띠끼리 겹치는 부분(줄이 잘리지 않게)
+
+    /**
+     * 한글 인식 정확도 높이기:
+     * 1) 가로 1800px로 맞춤(작은 글자는 키움)  2) 그림자 지우고 바탕 하얗게
+     * 3) 위에서 아래로 띠를 잘라 하나씩 인식(통째로 넣으면 인식기가 줄여서 작은 글자가 뭉개짐)
+     * 4) 줄 위치로 다시 읽는 순서대로 정렬
+     */
+    private static String recognize(Bitmap src) throws Exception {
+        float sc = TARGET_W / (float) src.getWidth();
+        int w = TARGET_W, h = Math.max(1, Math.round(src.getHeight() * sc));
+        Bitmap b = Bitmap.createScaledBitmap(src, w, h, true);
+        int[] px = new int[w * h];
+        b.getPixels(px, 0, w, 0, 0, w, h);
+        if (b != src) b.recycle();
+        int[] g = Core.toGray(px);
+        long sum = 0;
+        for (int v : g) sum += v;
+        if (sum / g.length > 110) Core.flattenGray(g, w, h); // 밝은 종이·화면만 보정 (다크모드 화면은 그대로)
+        for (int i = 0; i < px.length; i++) px[i] = 0xFF000000 | (g[i] * 0x010101);
+        Bitmap gray = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888);
+
+        java.util.List<Ln> lines = new java.util.ArrayList<>();
+        int step = STRIP_H - OVERLAP;
+        for (int y0 = 0; y0 < h; y0 += step) {
+            int sh = Math.min(STRIP_H, h - y0);
+            if (sh < 40 && y0 > 0) break;
+            Bitmap strip = Bitmap.createBitmap(gray, 0, y0, w, sh);
+            Text t = Tasks.await(ocr().process(InputImage.fromBitmap(strip, 0)));
+            strip.recycle();
+            for (Text.TextBlock blk : t.getTextBlocks()) {
+                for (Text.Line line : blk.getLines()) {
+                    android.graphics.Rect r = line.getBoundingBox();
+                    if (r == null || line.getText().trim().isEmpty()) continue;
+                    Ln ln = new Ln();
+                    ln.text = line.getText().trim();
+                    ln.l = r.left; ln.r = r.right; ln.t = r.top + y0; ln.b = r.bottom + y0;
+                    // 띠 끝에 걸려 잘린 줄은 버림(다음 띠에서 온전히 읽힘)
+                    boolean cutBottom = r.bottom >= sh - 4 && y0 + sh < h;
+                    boolean cutTop = r.top <= 4 && y0 > 0;
+                    if (cutBottom || cutTop) continue;
+                    addDedup(lines, ln);
+                }
+            }
+            if (y0 + sh >= h) break;
+        }
+        gray.recycle();
+        return layout(lines);
+    }
+
+    /** 겹치는 부분에서 두 번 읽힌 줄은 하나만 남김 */
+    private static void addDedup(java.util.List<Ln> lines, Ln n) {
+        for (int i = 0; i < lines.size(); i++) {
+            Ln o = lines.get(i);
+            float ix = Math.min(o.r, n.r) - Math.max(o.l, n.l);
+            float iy = Math.min(o.b, n.b) - Math.max(o.t, n.t);
+            if (ix <= 0 || iy <= 0) continue;
+            float inter = ix * iy;
+            float small = Math.min((o.r - o.l) * o.h(), (n.r - n.l) * n.h());
+            if (small > 0 && inter / small > 0.5f) {
+                if (n.text.length() > o.text.length()) lines.set(i, n);
+                return;
+            }
+        }
+        lines.add(n);
+    }
+
+    /** 줄들을 위→아래, 같은 높이는 왼→오른 순서로 이어 붙임. 간격이 넓으면 문단 나눔 */
+    private static String layout(java.util.List<Ln> lines) {
+        if (lines.isEmpty()) return "";
+        lines.sort((a, c) -> Float.compare(a.cy(), c.cy()));
+        java.util.List<java.util.List<Ln>> rows = new java.util.ArrayList<>();
+        for (Ln ln : lines) {
+            java.util.List<Ln> last = rows.isEmpty() ? null : rows.get(rows.size() - 1);
+            if (last != null) {
+                Ln ref = last.get(0);
+                if (Math.abs(ln.cy() - ref.cy()) < Math.min(ln.h(), ref.h()) * 0.6f) { last.add(ln); continue; }
+            }
+            java.util.List<Ln> row = new java.util.ArrayList<>();
+            row.add(ln);
+            rows.add(row);
+        }
         StringBuilder sb = new StringBuilder();
-        for (Text.TextBlock blk : t.getTextBlocks()) {
-            if (sb.length() > 0) sb.append("\n\n");
-            sb.append(blk.getText());
+        float prevBottom = -1, prevH = 0;
+        for (java.util.List<Ln> row : rows) {
+            row.sort((a, c) -> Float.compare(a.l, c.l));
+            float top = Float.MAX_VALUE, bottom = 0, hh = 0;
+            StringBuilder line = new StringBuilder();
+            float prevR = -1;
+            for (Ln ln : row) {
+                // 같은 줄에서 멀리 떨어진 글은 표의 다른 칸 → " | "로 구분
+                if (line.length() > 0) line.append(ln.l - prevR > ln.h() * 1.5f ? " | " : " ");
+                line.append(ln.text);
+                prevR = ln.r;
+                top = Math.min(top, ln.t);
+                bottom = Math.max(bottom, ln.b);
+                hh = Math.max(hh, ln.h());
+            }
+            if (sb.length() > 0) {
+                boolean para = prevBottom >= 0 && top - prevBottom > Math.max(hh, prevH) * 0.9f;
+                sb.append(para ? "\n\n" : "\n");
+            }
+            sb.append(line);
+            prevBottom = bottom;
+            prevH = hh;
         }
         return sb.toString();
     }
