@@ -52,6 +52,27 @@ public final class DocToText {
         return pdf(ctx, u, name, useOcr, pageMarks, cb);
     }
 
+    /** 사진 여러 장 → 한 문서 (사진 1장 = 1쪽) */
+    public static Result convertPhotos(Context ctx, java.util.List<Uri> photos, String title, boolean pageMarks,
+                                       Progress cb) throws Exception {
+        StringBuilder md = new StringBuilder("# ").append(title).append("\n");
+        Result r = new Result();
+        int n = photos.size();
+        for (int i = 0; i < n; i++) {
+            Bitmap b = PdfBuild.decode(ctx.getContentResolver(), photos.get(i), 2600);
+            String t = "";
+            if (b != null) { t = tidy(recognize(b)); b.recycle(); }
+            if (pageMarks && n > 1) md.append("\n## [").append(i + 1).append("쪽]\n\n");
+            else md.append("\n");
+            md.append(t.isEmpty() ? "(글자 없음)" : t).append("\n");
+            r.pages++;
+            r.ocrPages++;
+            if (cb != null) cb.on(i + 1, n);
+        }
+        r.markdown = md.toString();
+        return r;
+    }
+
     private static Result image(Context ctx, Uri u, String name) throws Exception {
         Bitmap b = PdfBuild.decode(ctx.getContentResolver(), u, 2600);
         if (b == null) throw new IOException("사진을 읽을 수 없습니다");

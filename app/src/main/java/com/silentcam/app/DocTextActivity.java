@@ -37,6 +37,8 @@ import java.util.concurrent.Executors;
 public class DocTextActivity extends AppCompatActivity {
 
     private static final int PICK = 9;
+    /** 카메라 앱의 사진 고르기 화면에서 넘어온 사진 묶음 (한 문서로 합침) */
+    public static final String EXTRA_PHOTOS = "photos";
 
     private float dp;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -47,6 +49,7 @@ public class DocTextActivity extends AppCompatActivity {
         TextView status;
         Uri out; String md;
         boolean done;
+        List<Uri> photos; // 사진 여러 장을 한 문서로
     }
 
     private final List<Row> rows = new ArrayList<>();
@@ -220,6 +223,12 @@ public class DocTextActivity extends AppCompatActivity {
         if (i == null || running) return;
         List<Uri> got = new ArrayList<>();
         String a = i.getAction();
+        ArrayList<Uri> ph = i.getParcelableArrayListExtra(EXTRA_PHOTOS);
+        if (ph != null && !ph.isEmpty()) {
+            addPhotoSet(ph);
+            start(); // 고른 사진은 바로 변환 시작
+            return;
+        }
         if (Intent.ACTION_SEND.equals(a)) {
             Uri u = i.getParcelableExtra(Intent.EXTRA_STREAM);
             if (u != null) got.add(u);
@@ -255,6 +264,25 @@ public class DocTextActivity extends AppCompatActivity {
         refresh();
     }
 
+    private void addPhotoSet(List<Uri> ph) {
+        boolean hadDone = false;
+        for (Row r : rows) if (r.done) { hadDone = true; break; }
+        if (hadDone) { rows.clear(); list.removeAllViews(); }
+        Row r = new Row();
+        r.photos = new ArrayList<>(ph);
+        r.uri = ph.get(0);
+        r.mime = "image/jpeg";
+        r.name = "사진텍스트_" + new java.text.SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(new java.util.Date())
+                + ".md";
+        long sz = 0;
+        for (Uri u : ph) sz += Math.max(0, PdfShrink.size(getContentResolver(), u));
+        r.size = sz;
+        rows.add(r);
+        addRowView(r);
+        summary.setVisibility(View.GONE);
+        refresh();
+    }
+
     private void addRowView(Row r) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -262,7 +290,8 @@ public class DocTextActivity extends AppCompatActivity {
         round(row, 0xFF1E1E22, 12);
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        TextView name = text((r.mime.startsWith("image/") ? "🖼 " : "📄 ") + r.name, 14, Color.WHITE);
+        TextView name = text(r.photos != null ? "🖼 사진 " + r.photos.size() + "장 → 한 문서로 (고른 순서대로)"
+                : (r.mime.startsWith("image/") ? "🖼 " : "📄 ") + r.name, 14, Color.WHITE);
         name.setSingleLine(true);
         name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         r.status = text("원본 " + fmt(r.size) + " · 대기", 12, 0xFFB0B0B8);
@@ -315,8 +344,11 @@ public class DocTextActivity extends AppCompatActivity {
             for (Row r : todo) {
                 ui.post(() -> r.status.setText("원본 " + fmt(r.size) + " · 읽는 중…"));
                 try {
-                    DocToText.Result res = DocToText.convert(this, r.uri, r.mime, useOcr, marks, (d, t) ->
-                            ui.post(() -> r.status.setText("원본 " + fmt(r.size) + " · " + d + "/" + t + "쪽")));
+                    DocToText.Progress pg = (d, t) ->
+                            ui.post(() -> r.status.setText("원본 " + fmt(r.size) + " · " + d + "/" + t + (r.photos != null ? "장" : "쪽")));
+                    DocToText.Result res = r.photos != null
+                            ? DocToText.convertPhotos(this, r.photos, DocToText.stripExt(r.name), marks, pg)
+                            : DocToText.convert(this, r.uri, r.mime, useOcr, marks, pg);
                     byte[] bytes = res.markdown.getBytes(StandardCharsets.UTF_8);
                     Uri out = save(DocToText.stripExt(r.name) + ".md", bytes);
                     r.md = res.markdown;

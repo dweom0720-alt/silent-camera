@@ -67,6 +67,7 @@ public class PdfActivity extends AppCompatActivity {
     private int level = PdfBuild.NORMAL;
     private TextView[] filterChips, levelChips;
     private TextView makeBtn, selectAllBtn, levelDesc, emptyText;
+    private TextView textBtn;
     private CheckBox cleanBox;
     private GridView grid;
     private Adapter adapter;
@@ -234,7 +235,17 @@ public class PdfActivity extends AppCompatActivity {
         makeBtn.setOnClickListener(v -> make());
         LinearLayout.LayoutParams ml = new LinearLayout.LayoutParams(-1, px(52));
         ml.topMargin = px(6);
-        bottom.addView(makeBtn, ml);
+        // PDF 만들기 + 고른 사진에서 AI용 텍스트 뽑기
+        LinearLayout br = new LinearLayout(this);
+        textBtn = chip("AI 텍스트");
+        textBtn.setTextSize(15);
+        textBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        textBtn.setOnClickListener(v -> extractText());
+        br.addView(makeBtn, new LinearLayout.LayoutParams(0, -1, 2));
+        LinearLayout.LayoutParams tbl = new LinearLayout.LayoutParams(0, -1, 1);
+        tbl.leftMargin = px(6);
+        br.addView(textBtn, tbl);
+        bottom.addView(br, ml);
         root.addView(bottom);
 
         setLevel(level);
@@ -322,6 +333,11 @@ public class PdfActivity extends AppCompatActivity {
         makeBtn.setBackground(g);
         makeBtn.setTextColor(n == 0 ? 0xFF9A9AA0 : Color.WHITE);
         if (n > 0) makeBtn.setTextSize(16); else makeBtn.setTextSize(13);
+        textBtn.setVisibility(n > 0 ? View.VISIBLE : View.GONE);
+        GradientDrawable tg = new GradientDrawable();
+        tg.setCornerRadius(px(14));
+        tg.setColor(0xFF7A4DFF);
+        textBtn.setBackground(tg);
         boolean allOn = !shown.isEmpty();
         for (Item it : shown) if (!picked.contains(it.id)) { allOn = false; break; }
         selectAllBtn.setText(allOn ? "선택 해제" : "전체 선택");
@@ -389,6 +405,16 @@ public class PdfActivity extends AppCompatActivity {
                 refreshSizes();
             });
         });
+    }
+
+    /** 고른 사진들(고른 순서 = 쪽 순서)을 글자 인식해서 AI용 텍스트 한 파일로 */
+    private void extractText() {
+        if (picked.isEmpty()) return;
+        java.util.ArrayList<Uri> uris = new java.util.ArrayList<>();
+        for (long id : picked) uris.add(ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id));
+        Intent i = new Intent(this, DocTextActivity.class);
+        i.putParcelableArrayListExtra(DocTextActivity.EXTRA_PHOTOS, uris);
+        startActivity(i);
     }
 
     // ───────── PDF 만들기 ─────────
