@@ -13,6 +13,8 @@ android {
         def run = System.getenv('GITHUB_RUN_NUMBER') ?: '1'
         versionCode Integer.parseInt(run)
         versionName "1.0.${run}"
+        // 폴드8 등 최신 폰(64비트 ARM)용만 넣어 앱 크기를 줄임
+        ndk { abiFilters 'arm64-v8a' }
     }
 
     // 매번 같은 열쇠로 서명해야 새 버전이 기존 앱 위에 덮여 설치된다
@@ -63,5 +65,8 @@ dependencies {
     implementation "androidx.media3:media3-transformer:${media3}"
     implementation "androidx.media3:media3-effect:${media3}"
     implementation "androidx.media3:media3-common:${media3}"
+    // PDF·사진 → AI용 텍스트(.md): PDF 글자 추출 + 한글 글자 인식(폰 안에서 처리, 인터넷 안 씀)
+    implementation 'com.tom-roush:pdfbox-android:2.0.27.0'
+    implementation 'com.google.mlkit:text-recognition-korean:16.0.1'
     implementation 'com.google.guava:listenablefuture:1.0'
 }

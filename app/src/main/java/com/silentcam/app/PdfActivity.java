@@ -137,6 +137,16 @@ public class PdfActivity extends AppCompatActivity {
         shrinkBtn.setOnClickListener(v -> startActivity(new android.content.Intent(this, PdfShrinkActivity.class)));
         LinearLayout.LayoutParams shl = new LinearLayout.LayoutParams(-2, -2);
         shl.rightMargin = px(6);
+        TextView mdBtn = chip("AI 텍스트");
+        GradientDrawable mg = new GradientDrawable();
+        mg.setCornerRadius(px(16));
+        mg.setColor(0xFF7A4DFF);
+        mdBtn.setBackground(mg);
+        mdBtn.setTextSize(13);
+        mdBtn.setOnClickListener(v -> startActivity(new android.content.Intent(this, DocTextActivity.class)));
+        LinearLayout.LayoutParams mdl = new LinearLayout.LayoutParams(-2, -2);
+        mdl.rightMargin = px(6);
+        head.addView(mdBtn, mdl);
         head.addView(shrinkBtn, shl);
         head.addView(selectAllBtn);
         title.setGravity(Gravity.CENTER_VERTICAL | Gravity.LEFT);
