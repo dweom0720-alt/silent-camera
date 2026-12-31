@@ -35,8 +35,9 @@ public final class PdfBuild {
 
     public interface Progress { void on(int done, int total); }
 
-    public static final class Result { public Uri uri; public String name; public long bytes; public int pages; }
+    public static final class Result { public Uri uri; public String name; public long bytes; public int pages; public String place; }
 
+    /** 기본 폴더(다운로드/무음카메라)에 저장 */
     public static Result make(Context ctx, List<Uri> photos, int level, boolean clean, String name, Progress cb)
             throws IOException {
         ContentResolver cr = ctx.getContentResolver();
@@ -47,10 +48,41 @@ public final class PdfBuild {
         cv.put(MediaStore.MediaColumns.IS_PENDING, 1);
         Uri uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
         if (uri == null) throw new IOException("다운로드 폴더에 파일을 만들 수 없습니다");
+        Result r;
+        try {
+            r = writeInto(cr, uri, photos, level, clean, cb);
+        } catch (IOException e) {
+            cr.delete(uri, null, null);
+            throw e;
+        }
+        ContentValues done = new ContentValues();
+        done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+        cr.update(uri, done, null, null);
+        r.name = name;
+        r.place = "다운로드 > 무음카메라";
+        return r;
+    }
 
+    /** 사용자가 고른 폴더·이름(파일 선택기에서 만든 자리)에 저장 */
+    public static Result makeTo(Context ctx, Uri target, String name, List<Uri> photos, int level, boolean clean,
+                                Progress cb) throws IOException {
+        ContentResolver cr = ctx.getContentResolver();
+        try {
+            Result r = writeInto(cr, target, photos, level, clean, cb);
+            r.name = name;
+            r.place = "선택한 폴더";
+            return r;
+        } catch (IOException e) {
+            try { android.provider.DocumentsContract.deleteDocument(cr, target); } catch (Exception ignored) { }
+            throw e;
+        }
+    }
+
+    private static Result writeInto(ContentResolver cr, Uri uri, List<Uri> photos, int level, boolean clean,
+                                    Progress cb) throws IOException {
         Counting counting;
         int pages = 0;
-        try (OutputStream raw = cr.openOutputStream(uri)) {
+        try (OutputStream raw = cr.openOutputStream(uri, "wt")) {
             if (raw == null) throw new IOException("파일을 열 수 없습니다");
             counting = new Counting(new BufferedOutputStream(raw, 1 << 16));
             Core.PdfWriter pw = new Core.PdfWriter(counting);
@@ -61,18 +93,13 @@ public final class PdfBuild {
             if (pages == 0) throw new IOException("읽을 수 있는 사진이 없습니다");
             pw.finish();
             counting.flush();
-        } catch (IOException | RuntimeException | OutOfMemoryError e) {
-            cr.delete(uri, null, null);
-            if (e instanceof OutOfMemoryError) throw new IOException("메모리가 부족합니다");
-            throw e;
+        } catch (RuntimeException e) {
+            throw new IOException(e.getMessage() == null ? "PDF를 만들 수 없습니다" : e.getMessage());
+        } catch (OutOfMemoryError e) {
+            throw new IOException("메모리가 부족합니다");
         }
-        ContentValues done = new ContentValues();
-        done.put(MediaStore.MediaColumns.IS_PENDING, 0);
-        cr.update(uri, done, null, null);
-
         Result r = new Result();
         r.uri = uri;
-        r.name = name;
         r.bytes = counting.count;
         r.pages = pages;
         return r;

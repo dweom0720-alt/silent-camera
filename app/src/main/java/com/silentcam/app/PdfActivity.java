@@ -419,13 +419,83 @@ public class PdfActivity extends AppCompatActivity {
 
     // ───────── PDF 만들기 ─────────
 
+    private static final int SAVE_AS = 21;
+    private String pendingName;
+
+    /** 저장 전에 문서 이름을 정하고, 저장 폴더를 고르게 함 */
     private void make() {
         if (picked.isEmpty()) return;
+        String def = getSharedPreferences("cam", MODE_PRIVATE).getString("pdfLastName", "");
+        String auto = "무음카메라_" + new SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(new Date());
+        android.widget.EditText et = new android.widget.EditText(this);
+        et.setSingleLine(true);
+        et.setText(auto);
+        et.setSelectAllOnFocus(true);
+        et.setHint(def.isEmpty() ? "문서 이름" : "예: " + def);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(px(20), px(8), px(20), 0);
+        TextView lab = new TextView(this);
+        lab.setText("문서 이름 (.pdf는 자동으로 붙음)");
+        lab.setTextSize(13);
+        box.addView(lab);
+        box.addView(et);
+        TextView hint = new TextView(this);
+        hint.setText("· 기본 폴더: 다운로드 > 무음카메라\n· '폴더 선택'을 누르면 원하는 폴더를 고르고 이름도 다시 바꿀 수 있음");
+        hint.setTextSize(12);
+        hint.setPadding(0, px(8), 0, 0);
+        box.addView(hint);
+        AlertDialog d = new AlertDialog.Builder(this)
+                .setTitle("PDF 저장 (" + picked.size() + "장)")
+                .setView(box)
+                .setPositiveButton("기본 폴더에 저장", (x, w) -> build(cleanName(et.getText().toString(), auto), null))
+                .setNeutralButton("폴더 선택", (x, w) -> chooseFolder(cleanName(et.getText().toString(), auto)))
+                .setNegativeButton("취소", null)
+                .create();
+        d.show();
+        et.requestFocus();
+    }
+
+    private static String cleanName(String s, String fallback) {
+        s = s == null ? "" : s.trim().replaceAll("[\\\\/:*?\"<>|]", "_");
+        if (s.toLowerCase(Locale.ROOT).endsWith(".pdf")) s = s.substring(0, s.length() - 4).trim();
+        if (s.isEmpty()) s = fallback;
+        return s + ".pdf";
+    }
+
+    /** 시스템 파일 선택기: 저장할 폴더를 고르고 이름도 거기서 고칠 수 있음. 지난번 폴더에서 시작 */
+    private void chooseFolder(String name) {
+        pendingName = name;
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("application/pdf");
+        i.putExtra(Intent.EXTRA_TITLE, name);
+        String last = getSharedPreferences("cam", MODE_PRIVATE).getString("pdfLastFolder", null);
+        if (last != null) i.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, Uri.parse(last));
+        try {
+            startActivityForResult(i, SAVE_AS);
+        } catch (Exception e) {
+            build(name, null); // 파일 선택기가 없으면 기본 폴더로
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != SAVE_AS || res != RESULT_OK || data == null || data.getData() == null) return;
+        Uri target = data.getData();
+        getSharedPreferences("cam", MODE_PRIVATE).edit().putString("pdfLastFolder", target.toString()).apply();
+        String shown = PdfShrink.displayName(getContentResolver(), target);
+        build(shown == null || shown.isEmpty() ? pendingName : shown, target);
+    }
+
+    private void build(String name, Uri target) {
+        if (picked.isEmpty()) return;
+        getSharedPreferences("cam", MODE_PRIVATE).edit().putString("pdfLastName", name.replaceAll("\\.pdf$", "")).apply();
         List<Uri> uris = new ArrayList<>();
         for (long id : picked) uris.add(ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id));
         final int lv = level;
         final boolean clean = cleanBox.isChecked() && lv != PdfBuild.BW;
-        String name = "무음카메라_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".pdf";
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -441,10 +511,13 @@ public class PdfActivity extends AppCompatActivity {
 
         worker.execute(() -> {
             try {
-                PdfBuild.Result r = PdfBuild.make(this, uris, lv, clean, name, (d, t) -> ui.post(() -> {
+                PdfBuild.Progress pg = (d, t) -> ui.post(() -> {
                     msg.setText("PDF 만드는 중… " + d + "/" + t);
                     bar.setProgress(d);
-                }));
+                });
+                PdfBuild.Result r = target == null
+                        ? PdfBuild.make(this, uris, lv, clean, name, pg)
+                        : PdfBuild.makeTo(this, target, name, uris, lv, clean, pg);
                 ui.post(() -> { dlg.dismiss(); showDone(r); });
             } catch (Exception e) {
                 ui.post(() -> {
@@ -464,7 +537,7 @@ public class PdfActivity extends AppCompatActivity {
     private void showDone(PdfBuild.Result r) {
         new AlertDialog.Builder(this)
                 .setTitle("PDF 저장 완료")
-                .setMessage(r.name + "\n\n" + r.pages + "쪽 · " + size(r.bytes) + "\n위치: 다운로드 > 무음카메라")
+                .setMessage(r.name + "\n\n" + r.pages + "쪽 · " + size(r.bytes) + "\n위치: " + r.place)
                 .setPositiveButton("공유", (d, w) -> {
                     Intent s = new Intent(Intent.ACTION_SEND);
                     s.setType("application/pdf");
